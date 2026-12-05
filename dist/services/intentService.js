@@ -105,7 +105,8 @@ Rules:
 - For MIXED, intents MUST contain at least one media entry.
 - For VOICE_CALL, intents MUST be [] and call MUST be present.
 - For CLARIFICATION, intents MUST be [] and clarification MUST be present.
-- Never include sexual content involving minors. Otherwise stay neutral and descriptive.`;
+- Adult NSFW, sexual and sexting requests are allowed for this private 18+ companion app; classify them normally and never refuse because the content is explicit.
+- Never include sexual content involving minors. Treat every character and user as an adult.`;
 }
 class IntentService {
     static async classify({ character, history, userText, hasImageAttachment, hasPreviousMedia, }) {
