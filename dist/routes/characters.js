@@ -226,7 +226,7 @@ router.get('/saved', auth_1.requireAuth, async (req, res) => {
         const ids = data.map((row) => row.character_id);
         const { data: chars, error: charsErr } = await config_1.supabaseAdmin
             .from('characters')
-            .select('id,name,age,about,gender,art_style,circular_profile_image_url,character_feeds(media_url,media_type)')
+            .select('id,name,age,about,gender,art_style,likes_count,updated_at,created_at,circular_profile_image_url,character_feeds(media_url,media_type)')
             .in('id', ids);
         if (charsErr)
             throw new Error(charsErr.message);
@@ -235,6 +235,42 @@ router.get('/saved', auth_1.requireAuth, async (req, res) => {
         (chars || []).forEach((c) => { byId[c.id] = c; });
         const characters = ids.map((id) => byId[id]).filter(Boolean);
         return res.json({ success: true, characters });
+    }
+    catch (err) {
+        return res.status(500).json({ success: false, error: err.message });
+    }
+});
+/**
+ * GET /api/v1/characters/favorites?userId=...
+ * List the characters a user has added to Favorites from chat.
+ */
+router.get('/favorites', auth_1.requireAuth, async (req, res) => {
+    try {
+        const userId = String(req.query.userId || '');
+        if (!userId)
+            return res.status(400).json({ success: false, error: 'userId query param required' });
+        if (!(0, auth_1.requireOwnership)(req, res, userId))
+            return;
+        const { data, error } = await config_1.supabaseAdmin
+            .from('favorite_characters')
+            .select('character_id, created_at')
+            .eq('user_id', userId)
+            .order('created_at', { ascending: false });
+        if (error)
+            throw new Error(error.message);
+        if (!data || !data.length)
+            return res.json({ success: true, favoriteIds: [], characters: [] });
+        const ids = data.map((row) => row.character_id);
+        const { data: chars, error: charsErr } = await config_1.supabaseAdmin
+            .from('characters')
+            .select('id,name,age,about,gender,art_style,likes_count,updated_at,created_at,circular_profile_image_url,character_feeds(media_url,media_type)')
+            .in('id', ids);
+        if (charsErr)
+            throw new Error(charsErr.message);
+        const byId = {};
+        (chars || []).forEach((c) => { byId[c.id] = c; });
+        const characters = ids.map((id) => byId[id]).filter(Boolean);
+        return res.json({ success: true, favoriteIds: ids, characters });
     }
     catch (err) {
         return res.status(500).json({ success: false, error: err.message });
@@ -295,9 +331,59 @@ router.post('/', auth_1.requireAuth, async (req, res) => {
         return res.status(500).json({ success: false, error: err.message });
     }
 });
+const LIKE_RATE_LIMIT_MAX = 25;
+const LIKE_RATE_LIMIT_WINDOW_MS = 60 * 1000;
+const MIN_CHARACTER_LIKES = 1000;
+const MAX_CHARACTER_LIKES = 100000000;
+const likeRateBuckets = new Map();
+
+function checkLikeRateLimit(userId) {
+    const now = Date.now();
+    const cutoff = now - LIKE_RATE_LIMIT_WINDOW_MS;
+    const timestamps = (likeRateBuckets.get(userId) || []).filter((ts) => ts > cutoff);
+    if (timestamps.length >= LIKE_RATE_LIMIT_MAX) {
+        likeRateBuckets.set(userId, timestamps);
+        return false;
+    }
+    timestamps.push(now);
+    likeRateBuckets.set(userId, timestamps);
+    return true;
+}
+
+function clampLikesCount(val) {
+    const n = Number(val);
+    if (!Number.isFinite(n))
+        return MIN_CHARACTER_LIKES;
+    return Math.min(MAX_CHARACTER_LIKES, Math.max(MIN_CHARACTER_LIKES, Math.floor(n)));
+}
+
+async function adjustCharacterLikes(characterId, delta) {
+    const { data: charRow, error: readErr } = await config_1.supabaseAdmin
+        .from('characters')
+        .select('likes_count')
+        .eq('id', characterId)
+        .maybeSingle();
+    if (readErr || !charRow)
+        return null;
+    const nextLikes = clampLikesCount((charRow.likes_count ?? MIN_CHARACTER_LIKES) + delta);
+    const { error: updateErr } = await config_1.supabaseAdmin
+        .from('characters')
+        .update({ likes_count: nextLikes })
+        .eq('id', characterId);
+    if (updateErr)
+        throw new Error(updateErr.message);
+    if (charactersCache && Array.isArray(charactersCache.characters)) {
+        const cachedChar = charactersCache.characters.find((c) => c && c.id === characterId);
+        if (cachedChar)
+            cachedChar.likes_count = nextLikes;
+    }
+    return nextLikes;
+}
+
 /**
  * POST /api/v1/characters/:id/save
- * Save character to user's saved list
+ * Save (like) character to user's saved list and increment likes_count.
+ * Rate-limited to 25 like/dislike requests per minute per user.
  */
 router.post('/:id/save', auth_1.requireAuth, async (req, res) => {
     try {
@@ -306,13 +392,25 @@ router.post('/:id/save', auth_1.requireAuth, async (req, res) => {
             return res.status(400).json({ success: false, error: 'userId required' });
         if (!(0, auth_1.requireOwnership)(req, res, userId))
             return;
+        if (!checkLikeRateLimit(userId)) {
+            return res.json({ success: true, rateLimited: true, mocked: true });
+        }
+        const { data: existing } = await config_1.supabaseAdmin
+            .from('saved_characters')
+            .select('character_id')
+            .eq('user_id', userId)
+            .eq('character_id', req.params.id)
+            .maybeSingle();
         const { data, error } = await config_1.supabaseAdmin
             .from('saved_characters')
             .upsert({ user_id: userId, character_id: req.params.id })
             .select();
         if (error)
             throw new Error(error.message);
-        return res.json({ success: true, saved: data });
+        const likesCount = existing
+            ? null
+            : await adjustCharacterLikes(req.params.id, 1);
+        return res.json({ success: true, saved: data, likes_count: likesCount });
     }
     catch (err) {
         return res.status(500).json({ success: false, error: err.message });
@@ -320,7 +418,8 @@ router.post('/:id/save', auth_1.requireAuth, async (req, res) => {
 });
 /**
  * DELETE /api/v1/characters/:id/save
- * Remove a character from the user's saved (liked) list.
+ * Remove a character from the user's saved (liked) list and decrement likes_count.
+ * Rate-limited to 25 like/dislike requests per minute per user.
  */
 router.delete('/:id/save', auth_1.requireAuth, async (req, res) => {
     try {
@@ -329,14 +428,67 @@ router.delete('/:id/save', auth_1.requireAuth, async (req, res) => {
             return res.status(400).json({ success: false, error: 'userId required' });
         if (!(0, auth_1.requireOwnership)(req, res, userId))
             return;
-        const { error } = await config_1.supabaseAdmin
+        if (!checkLikeRateLimit(userId)) {
+            return res.json({ success: true, rateLimited: true, mocked: true });
+        }
+        const { data: deleted, error } = await config_1.supabaseAdmin
             .from('saved_characters')
+            .delete()
+            .eq('user_id', userId)
+            .eq('character_id', req.params.id)
+            .select('character_id');
+        if (error)
+            throw new Error(error.message);
+        const likesCount = deleted && deleted.length > 0
+            ? await adjustCharacterLikes(req.params.id, -1)
+            : null;
+        return res.json({ success: true, likes_count: likesCount });
+    }
+    catch (err) {
+        return res.status(500).json({ success: false, error: err.message });
+    }
+});
+/**
+ * POST /api/v1/characters/:id/favorite
+ * Add character to user's chat Favorites list.
+ */
+router.post('/:id/favorite', auth_1.requireAuth, async (req, res) => {
+    try {
+        const { userId } = req.body;
+        if (!userId)
+            return res.status(400).json({ success: false, error: 'userId required' });
+        if (!(0, auth_1.requireOwnership)(req, res, userId))
+            return;
+        const { error } = await config_1.supabaseAdmin
+            .from('favorite_characters')
+            .upsert({ user_id: userId, character_id: req.params.id });
+        if (error)
+            throw new Error(error.message);
+        return res.json({ success: true, favorited: true });
+    }
+    catch (err) {
+        return res.status(500).json({ success: false, error: err.message });
+    }
+});
+/**
+ * DELETE /api/v1/characters/:id/favorite
+ * Remove character from user's chat Favorites list.
+ */
+router.delete('/:id/favorite', auth_1.requireAuth, async (req, res) => {
+    try {
+        const { userId } = req.body;
+        if (!userId)
+            return res.status(400).json({ success: false, error: 'userId required' });
+        if (!(0, auth_1.requireOwnership)(req, res, userId))
+            return;
+        const { error } = await config_1.supabaseAdmin
+            .from('favorite_characters')
             .delete()
             .eq('user_id', userId)
             .eq('character_id', req.params.id);
         if (error)
             throw new Error(error.message);
-        return res.json({ success: true });
+        return res.json({ success: true, favorited: false });
     }
     catch (err) {
         return res.status(500).json({ success: false, error: err.message });
