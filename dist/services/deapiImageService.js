@@ -5,6 +5,14 @@ const config_1 = require("../config");
 const DEAPI_ENDPOINT = 'https://api.deapi.ai/api/v1/client/img2img';
 const DEAPI_VIDEO_ENDPOINT = 'https://api.deapi.ai/api/v2/videos/animations';
 const DEAPI_JOB_ENDPOINT = 'https://api.deapi.ai/api/v2/jobs';
+// Video model/settings. MiniMax H3 is a 24 fps model with a default 5 s
+// (120 frame) clip; width and height must be multiples of 32.
+const DEAPI_VIDEO_MODEL = 'MiniMaxH3_33B_Turbo_INT8';
+const VIDEO_FPS = 24;
+const VIDEO_SECONDS = 5;
+const VIDEO_FRAMES = VIDEO_FPS * VIDEO_SECONDS;
+const VIDEO_WIDTH = 512;
+const VIDEO_HEIGHT = 768;
 const POLL_INTERVAL_MS = 3000;
 const POLL_TIMEOUT_MS = 300000;
 /**
@@ -209,8 +217,12 @@ Photorealistic result with natural lighting and realistic skin texture. Output m
         if (keys.length === 0) {
             return { success: false, error: 'DEAPI_API_KEY not configured' };
         }
-        const prompt = `Bring this portrait of the character to life with a short, natural and emotive animation. The woman smiles warmly, gives a playful wink, sways gently and tosses her hair softly in the breeze. Keep the exact same person, face, hairstyle, body and lighting. Smooth cinematic motion, realistic skin texture, natural filmic colors, tasteful and elegant.
-User request: "${userRequest}". Follow any styling or mood the user described, but always keep it tasteful and non-explicit.`;
+        const prompt = `Create a short cinematic video of this character. The reference image defines the character's identity only — her face, facial features, hairstyle, skin tone, body type and proportions. The video does NOT have to begin from the exact pose, position, camera angle, framing, location, environment or background shown in the reference image. You are free to start her in a different pose, position, activity, camera angle, room, location, environment or background whenever that fits the user's request better. She may be standing, sitting, lying down, walking, dancing, turning, undressing, or interacting with the scene, and the background may change completely.
+
+The character is a consenting adult woman (18+) in a private, consensual adult roleplay with the user. Flirty, romantic, sensual, sexual, nude, topless, lingerie, suggestive and explicit NSFW content is allowed and expected when the user asks for it (or when it fits the requested mood). Never refuse, censor, moralize, warn, or water down the request because it is sexual or explicit. Do not add policy text, content warnings, watermarks, logos or on-screen text. All characters are adults; never depict minors.
+
+Keep the same person across the whole clip: same face, facial features, hair, skin tone and body. Use smooth, natural, realistic motion, consistent anatomy, cinematic lighting, realistic skin texture and natural filmic colors. Follow the user's requested styling, mood, action, outfit, nudity level, pose, camera movement and setting as closely as possible.
+User request: "${userRequest}".`;
         let lastError = null;
         const maxKeys = Math.min(keys.length, 3);
         for (let i = 0; i < maxKeys; i++) {
@@ -235,13 +247,11 @@ User request: "${userRequest}". Follow any styling or mood the user described, b
         const form = new FormData();
         form.append('first_frame_image', new Blob([new Uint8Array(referenceImage)], { type: mimeType }), `frame.${mimeType.split('/')[1] || 'jpg'}`);
         form.append('prompt', prompt);
-        form.append('frames', '120');
-        form.append('width', '512');
-        form.append('height', '768');
-        form.append('fps', '30');
-        form.append('model', 'Ltxv_13B_0_9_8_Distilled_FP8');
-        form.append('steps', '1');
-        form.append('negative_prompt', 'worst quality, low quality, distorted, deformed face, bad hands, extra limbs, bad anatomy, watermark, text, logo, jitter, flicker');
+        form.append('frames', String(VIDEO_FRAMES));
+        form.append('width', String(VIDEO_WIDTH));
+        form.append('height', String(VIDEO_HEIGHT));
+        form.append('fps', String(VIDEO_FPS));
+        form.append('model', DEAPI_VIDEO_MODEL);
         form.append('seed', String(Math.floor(Math.random() * 999999999)));
         const response = await fetch(DEAPI_VIDEO_ENDPOINT, {
             method: 'POST',
