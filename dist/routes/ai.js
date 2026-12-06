@@ -130,7 +130,9 @@ router.post('/respond', auth_1.requireAuth, rateLimitService_1.messagingRateLimi
 
         let reply = null;
         let acknowledgement = null;
+        let followUp = null;
         const mediaIntent = intentResult.intent === 'IMAGE' || intentResult.intent === 'VIDEO' || intentResult.intent === 'VOICE';
+        const hasMedia = mediaIntent || (Array.isArray(intentResult.intents) && intentResult.intents.length > 0);
         const needsText = intentResult.intent === 'TEXT' || intentResult.intent === 'MIXED' ||
             intentResult.intent === 'VOICE_CALL' || intentResult.intent === 'CLARIFICATION';
 
@@ -144,21 +146,26 @@ router.post('/respond', auth_1.requireAuth, rateLimitService_1.messagingRateLimi
             reply = result && result.responseText;
         }
 
-        if (mediaIntent) {
-            // Short in-character acknowledgement before the media arrives. Ask for
-            // something the character would actually say, not a status message.
-            const ackSystem = systemPrompt + `\n\nSPECIAL INSTRUCTION: The user just asked you for ${intentResult.intent === 'IMAGE' ? 'a photo' : intentResult.intent === 'VIDEO' ? 'a video' : 'a voice message'}. Reply with ONE short in-character line (max 18 words) that acknowledges it naturally (e.g. teasing, shy, excited), as if you are about to take/record it. Do not say it is already sent. Do not describe the process.`; 
-            try {
-                const ack = await aiRouterService_1.AIRouterService.generateChatResponse(
-                    ackSystem,
+        if (hasMedia) {
+            const firstType = (intentResult.intents && intentResult.intents[0] && intentResult.intents[0].type) || intentResult.intent;
+            const mediaLabel = firstType === 'IMAGE' ? 'a photo' : firstType === 'VIDEO' ? 'a video' : 'a voice message';
+            const ackPromise = mediaIntent
+                ? aiRouterService_1.AIRouterService.generateChatResponse(
+                    systemPrompt + `\n\nSPECIAL INSTRUCTION: The user just asked you for ${mediaLabel}. Reply with ONE short in-character line (max 18 words) that acknowledges it naturally (e.g. teasing, shy, excited), as if you are about to take/record it. Do not say it is already sent. Do not describe the process.`,
                     historyMessages,
                     userText,
                     userMessage && userMessage.image ? userMessage.image : null,
-                );
-                acknowledgement = (ack && ack.responseText) || null;
-            } catch (e) {
-                acknowledgement = null;
-            }
+                ).then((r) => (r && r.responseText) || null).catch(() => null)
+                : Promise.resolve(null);
+
+            const followUpPromise = aiRouterService_1.AIRouterService.generateChatResponse(
+                systemPrompt + `\n\nSPECIAL INSTRUCTION: You just finished sending the user ${mediaLabel} they asked for. Reply with ONE short, natural in-character follow-up line (max 18 words) reacting right after sending it (e.g. playful, flirty, asking what they think). Do not say you are about to send it; speak as if it was just delivered.`,
+                historyMessages,
+                userText,
+                null,
+            ).then((r) => (r && r.responseText) || null).catch(() => null);
+
+            [acknowledgement, followUp] = await Promise.all([ackPromise, followUpPromise]);
         }
 
         if (intentResult.intent === 'VOICE_CALL' && !intentResult.call) {
@@ -174,6 +181,7 @@ router.post('/respond', auth_1.requireAuth, rateLimitService_1.messagingRateLimi
             call: intentResult.call || null,
             reply: reply,
             acknowledgement: acknowledgement,
+            followUp: followUp,
             clarification: intentResult.clarification || null,
             reason: intentResult.reason || null,
             character: {
