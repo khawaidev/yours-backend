@@ -16,16 +16,16 @@ const walletService_1 = require("./walletService");
 const pricingService_1 = require("./pricingService");
 // Token packs sold on the recharge page (hard fallback; DB `token_packs` wins).
 exports.TOKEN_PACKS = [
-    { id: 'tokens_250', tokens: 250, usd: 2.49, inr: 99 },
-    { id: 'tokens_750', tokens: 750, usd: 5.99, inr: 199 },
-    { id: 'tokens_2000', tokens: 2000, usd: 12.99, inr: 499 },
-    { id: 'tokens_5000', tokens: 5000, usd: 24.99, inr: 999 },
-    { id: 'tokens_12000', tokens: 12000, usd: 49.99, inr: 1999 },
+    { id: 'tokens_500', tokens: 500, usd: 1.99, inr: 99 },
+    { id: 'tokens_1000', tokens: 1000, usd: 4.99, inr: 199 },
+    { id: 'tokens_3500', tokens: 3500, usd: 9.99, inr: 499 },
+    { id: 'tokens_8000', tokens: 8000, usd: 19.99, inr: 999 },
+    { id: 'tokens_18000', tokens: 18000, usd: 39.99, inr: 1999 },
 ];
 // Premium subscription plans (hard fallback; DB `pricing_regions` wins).
 exports.PREMIUM_PLANS = [
-    { id: 'premium_monthly', period: 'monthly', usd: 9.99, inr: 399, months: 1 },
-    { id: 'premium_annual', period: 'annual', usd: 79.99, inr: 3199, months: 12 },
+    { id: 'premium_monthly', period: 'monthly', usd: 6.99, inr: 299, months: 1 },
+    { id: 'premium_annual', period: 'annual', usd: 59.99, inr: 2699, months: 12 },
 ];
 function getRazorpay() {
     return new razorpay_1.default({

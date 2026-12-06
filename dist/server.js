@@ -96,6 +96,18 @@ wss.on('connection', async (socket, req) => {
         socket.close(1011, 'auth_failed');
         return;
     }
+    try {
+        const { TokenBillingService } = require("./services/tokenBillingService");
+        const balanceCheck = await TokenBillingService.checkBalance(userId, 1);
+        if (!balanceCheck.ok) {
+            socket.close(1008, 'insufficient_tokens');
+            return;
+        }
+    }
+    catch (err) {
+        socket.close(1011, 'billing_check_failed');
+        return;
+    }
     let character = null;
     if (characterId) {
         const { data } = await config_1.supabaseAdmin

@@ -4,6 +4,7 @@ const express_1 = require("express");
 const config_1 = require("../config");
 const auth_1 = require("../middleware/auth");
 const telegramService_1 = require("../services/telegramService");
+const tokenBillingService_1 = require("../services/tokenBillingService");
 const router = (0, express_1.Router)();
 function formatDuration(totalSeconds) {
     totalSeconds = Math.max(0, Math.floor(Number(totalSeconds) || 0));
@@ -39,6 +40,16 @@ router.post('/', auth_1.requireAuth, async (req, res) => {
         }
         if (!(0, auth_1.requireOwnership)(req, res, userId))
             return;
+        const balanceCheck = await tokenBillingService_1.TokenBillingService.checkBalance(userId, 1);
+        if (!balanceCheck.ok) {
+            return res.status(402).json({
+                success: false,
+                code: 'INSUFFICIENT_TOKENS',
+                balance: balanceCheck.balance,
+                required: 1,
+                error: 'Insufficient Love Tokens for voice call (60 tokens/min).',
+            });
+        }
         const { data: call, error } = await config_1.supabaseAdmin
             .from('calls')
             .insert({
@@ -98,6 +109,17 @@ router.post('/:id/end', auth_1.requireAuth, async (req, res) => {
             ai_response_failures: aiFailures,
         })
             .eq('id', callId);
+        let billing = { charged: 0, wallet: null };
+        if (!existing.ended_at && durationSeconds > 0) {
+            const callCost = tokenBillingService_1.TokenBillingService.calculateVoiceCallCost(durationSeconds);
+            billing = await tokenBillingService_1.TokenBillingService.chargeAfterSuccess(
+                userId,
+                'voice_call',
+                callCost,
+                `Voice call (${formatDuration(durationSeconds)})`,
+                callId
+            );
+        }
         let insertedMessage = null;
         // No server-side "Call ended" bubble: the messaging page renders its
         // own centered chip from sessionStorage after the call ends.
@@ -106,6 +128,8 @@ router.post('/:id/end', auth_1.requireAuth, async (req, res) => {
             durationSeconds,
             durationText: formatDuration(durationSeconds),
             message: insertedMessage,
+            tokensCharged: billing.charged,
+            wallet: billing.wallet ? { credits: billing.wallet.credits } : undefined,
         });
     }
     catch (err) {

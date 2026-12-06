@@ -13,6 +13,7 @@ const speechService_1 = require("../services/speechService");
 const relationshipService_1 = require("../services/relationshipService");
 const qdrantService_1 = require("../services/qdrantService");
 const r2Service_1 = require("../services/r2Service");
+const tokenBillingService_1 = require("../services/tokenBillingService");
 const router = (0, express_1.Router)();
 const DEFAULT_VOICE_ID = '8fdcb77230554e1ab160e2361bff4296';
 // Character rows are stable catalog data; avoid re-reading them on every turn.
@@ -98,6 +99,17 @@ router.post('/respond', auth_1.requireAuth, rateLimitService_1.messagingRateLimi
             return res.status(400).json({ success: false, error: 'userMessage required' });
         }
 
+        const balanceCheck = await tokenBillingService_1.TokenBillingService.checkBalance(userId, 0);
+        if (!balanceCheck.ok) {
+            return res.status(402).json({
+                success: false,
+                code: 'INSUFFICIENT_TOKENS',
+                balance: balanceCheck.balance,
+                required: 1,
+                error: 'Insufficient Love Tokens. Please top up to continue.',
+            });
+        }
+
         let intentResult;
         if (forceIntent && ['IMAGE', 'VIDEO', 'VOICE', 'TEXT'].includes(String(forceIntent).toUpperCase())) {
             const forced = String(forceIntent).toUpperCase();
@@ -143,6 +155,13 @@ router.post('/respond', auth_1.requireAuth, rateLimitService_1.messagingRateLimi
         let reply = null;
         let acknowledgement = null;
         let followUp = null;
+        let totalModelTokens = 0;
+        const addUsage = (r) => {
+            const u = r && r.usage;
+            if (!u) return;
+            const t = Number(u.total_tokens != null ? u.total_tokens : ((Number(u.prompt_tokens) || 0) + (Number(u.completion_tokens) || 0)));
+            if (Number.isFinite(t) && t > 0) totalModelTokens += t;
+        };
         const mediaIntent = intentResult.intent === 'IMAGE' || intentResult.intent === 'VIDEO' || intentResult.intent === 'VOICE';
         const hasMedia = mediaIntent || (Array.isArray(intentResult.intents) && intentResult.intents.length > 0);
         const needsText = intentResult.intent === 'TEXT' || intentResult.intent === 'MIXED' ||
@@ -156,6 +175,7 @@ router.post('/respond', auth_1.requireAuth, rateLimitService_1.messagingRateLimi
                 userMessage && userMessage.image ? userMessage.image : null,
             );
             reply = result && result.responseText;
+            addUsage(result);
         }
 
         if (hasMedia) {
@@ -167,7 +187,7 @@ router.post('/respond', auth_1.requireAuth, rateLimitService_1.messagingRateLimi
                     historyMessages,
                     userText,
                     userMessage && userMessage.image ? userMessage.image : null,
-                ).then((r) => (r && r.responseText) || null).catch(() => null)
+                ).then((r) => { addUsage(r); return (r && r.responseText) || null; }).catch(() => null)
                 : Promise.resolve(null);
 
             const followUpPromise = aiRouterService_1.AIRouterService.generateChatResponse(
@@ -175,13 +195,24 @@ router.post('/respond', auth_1.requireAuth, rateLimitService_1.messagingRateLimi
                 historyMessages,
                 userText,
                 null,
-            ).then((r) => (r && r.responseText) || null).catch(() => null);
+            ).then((r) => { addUsage(r); return (r && r.responseText) || null; }).catch(() => null);
 
             [acknowledgement, followUp] = await Promise.all([ackPromise, followUpPromise]);
         }
 
         if (intentResult.intent === 'VOICE_CALL' && !intentResult.call) {
             intentResult.call = { trigger: 'explicit', reason: 'user requested a call' };
+        }
+
+        let billing = { charged: 0, wallet: null };
+        const textCost = tokenBillingService_1.TokenBillingService.calculateTextCost(totalModelTokens);
+        if (textCost > 0) {
+            billing = await tokenBillingService_1.TokenBillingService.chargeAfterSuccess(
+                userId,
+                'text_generation',
+                textCost,
+                `Text chat (${totalModelTokens} model tokens)`
+            );
         }
 
         // Telemetry-free response. No persistence of user content.
@@ -196,6 +227,9 @@ router.post('/respond', auth_1.requireAuth, rateLimitService_1.messagingRateLimi
             followUp: followUp,
             clarification: intentResult.clarification || null,
             reason: intentResult.reason || null,
+            modelTokens: totalModelTokens,
+            tokensCharged: billing.charged,
+            wallet: billing.wallet ? { credits: billing.wallet.credits } : undefined,
             character: {
                 id: character.id,
                 name: character.name,
@@ -218,6 +252,18 @@ router.post('/generate-image', auth_1.requireAuth, rateLimitService_1.messagingR
         if (!userId) return res.status(400).json({ success: false, error: 'userId required' });
         if (!(0, auth_1.requireOwnership)(req, res, userId)) return;
         if (!prompt || !String(prompt).trim()) return res.status(400).json({ success: false, error: 'prompt required' });
+
+        const imageCost = tokenBillingService_1.TokenBillingService.calculateImageCost();
+        const balanceCheck = await tokenBillingService_1.TokenBillingService.checkBalance(userId, imageCost);
+        if (!balanceCheck.ok) {
+            return res.status(402).json({
+                success: false,
+                code: 'INSUFFICIENT_TOKENS',
+                balance: balanceCheck.balance,
+                required: imageCost,
+                error: `Insufficient Love Tokens (${imageCost} tokens required for image generation).`,
+            });
+        }
 
         const character = await loadCharacter(characterId);
         if (!character) return res.status(404).json({ success: false, error: 'Character not found' });
@@ -262,12 +308,21 @@ router.post('/generate-image', auth_1.requireAuth, rateLimitService_1.messagingR
             finalMimeType = imgRes.headers.get('content-type') || 'image/png';
         }
 
+        const billing = await tokenBillingService_1.TokenBillingService.chargeAfterSuccess(
+            userId,
+            'image_generation',
+            imageCost,
+            'Image generation'
+        );
+
         return res.json({
             success: true,
             dataUrl: `data:${finalMimeType};base64,${finalBase64}`,
             mimeType: finalMimeType,
             provider,
             nsfw: wantsNsfw,
+            tokensCharged: billing.charged,
+            wallet: billing.wallet ? { credits: billing.wallet.credits } : undefined,
         });
     }
     catch (err) {
@@ -285,6 +340,18 @@ router.post('/generate-video', auth_1.requireAuth, rateLimitService_1.messagingR
         if (!userId) return res.status(400).json({ success: false, error: 'userId required' });
         if (!(0, auth_1.requireOwnership)(req, res, userId)) return;
         if (!prompt || !String(prompt).trim()) return res.status(400).json({ success: false, error: 'prompt required' });
+
+        const videoCost = tokenBillingService_1.TokenBillingService.calculateVideoCost();
+        const balanceCheck = await tokenBillingService_1.TokenBillingService.checkBalance(userId, videoCost);
+        if (!balanceCheck.ok) {
+            return res.status(402).json({
+                success: false,
+                code: 'INSUFFICIENT_TOKENS',
+                balance: balanceCheck.balance,
+                required: videoCost,
+                error: `Insufficient Love Tokens (${videoCost} tokens required for video generation).`,
+            });
+        }
 
         const character = await loadCharacter(characterId);
         if (!character) return res.status(404).json({ success: false, error: 'Character not found' });
@@ -327,10 +394,19 @@ router.post('/generate-video', auth_1.requireAuth, rateLimitService_1.messagingR
             videoMimeType = videoRes.headers.get('content-type') || videoMimeType;
         }
 
+        const billing = await tokenBillingService_1.TokenBillingService.chargeAfterSuccess(
+            userId,
+            'video_generation',
+            videoCost,
+            'Video generation (5s)'
+        );
+
         return res.json({
             success: true,
             dataUrl: `data:${videoMimeType};base64,${base64}`,
             mimeType: videoMimeType,
+            tokensCharged: billing.charged,
+            wallet: billing.wallet ? { credits: billing.wallet.credits } : undefined,
         });
     }
     catch (err) {
@@ -350,6 +426,17 @@ router.post('/generate-voice', auth_1.requireAuth, rateLimitService_1.messagingR
         if (!prompt || !String(prompt).trim()) return res.status(400).json({ success: false, error: 'prompt required' });
         if (!speechService_1.SpeechService.isConfigured()) return res.status(502).json({ success: false, error: 'Speech synthesis is not configured' });
 
+        const balanceCheck = await tokenBillingService_1.TokenBillingService.checkBalance(userId, 1);
+        if (!balanceCheck.ok) {
+            return res.status(402).json({
+                success: false,
+                code: 'INSUFFICIENT_TOKENS',
+                balance: balanceCheck.balance,
+                required: 1,
+                error: 'Insufficient Love Tokens for voice message.',
+            });
+        }
+
         const character = await loadCharacter(characterId);
         if (!character) return res.status(404).json({ success: false, error: 'Character not found' });
 
@@ -364,13 +451,25 @@ router.post('/generate-voice', auth_1.requireAuth, rateLimitService_1.messagingR
             speed: 1.0,
         });
 
+        const durationSeconds = Number(speech.durationSeconds) || 0;
+        const voiceCost = tokenBillingService_1.TokenBillingService.calculateVoiceMessageCost(durationSeconds);
+        const billing = await tokenBillingService_1.TokenBillingService.chargeAfterSuccess(
+            userId,
+            'voice_generation',
+            voiceCost,
+            `Voice message (${durationSeconds}s)`
+        );
+
         return res.json({
             success: true,
             audioBase64: speech.audioBase64,
             mimeType: speech.mimeType || 'audio/mpeg',
+            durationSeconds,
             transcript: script,
             voiceId: speech.voiceId || DEFAULT_VOICE_ID,
             provider: speech.provider || null,
+            tokensCharged: billing.charged,
+            wallet: billing.wallet ? { credits: billing.wallet.credits } : undefined,
         });
     }
     catch (err) {

@@ -10,6 +10,7 @@ exports.SpeechService = void 0;
  * voice. If every OpenRouter key fails, Gemini TTS is used as a backup.
  */
 const config_1 = require("../config");
+const tokenBillingService_1 = require("./tokenBillingService");
 const GEMINI_TTS_BASE = 'https://generativelanguage.googleapis.com/v1beta';
 const GEMINI_TTS_MODELS = ['gemini-3.8-flash-tts', 'gemini-3.8-flash-lite-tts'];
 const GEMINI_TTS_VOICES = ['Kore', 'Zephyr', 'Puck', 'Charon', 'Fenrir', 'Aoede', 'Leda', 'Orus', 'Sulafat'];
@@ -152,6 +153,7 @@ class SpeechService {
         return {
             audioBase64: audioBuffer.toString('base64'),
             mimeType,
+            durationSeconds: tokenBillingService_1.TokenBillingService.estimateAudioDurationSeconds(audioBuffer, mimeType),
             provider: 'gemini',
             model,
             voiceId: voiceName,
@@ -186,6 +188,7 @@ class SpeechService {
         return {
             audioBase64: buffer.toString('base64'),
             mimeType: contentType,
+            durationSeconds: tokenBillingService_1.TokenBillingService.estimateAudioDurationSeconds(buffer, contentType),
             provider: 'openrouter',
             model: SPEECH_MODEL,
             voiceId: voice,

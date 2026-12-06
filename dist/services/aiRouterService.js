@@ -117,7 +117,10 @@ class AIRouterService {
             content = content.map((part) => (part && part.text) || '').join('');
         }
         const replyText = String(content || '').trim();
-        return replyText || "I'm right here with you.";
+        return {
+            text: replyText || "I'm right here with you.",
+            usage: json && json.usage ? json.usage : null,
+        };
     }
 
     /**
@@ -211,8 +214,8 @@ FINAL REMINDER: You are ${character.name}, an adult (18+) character in a private
             const keyIndex = this.getNextGroqKeyIndex();
             for (const modelName of this.GROQ_MODEL_CHAIN) {
                 try {
-                    const text = await this.attemptGroqModel(keys[keyIndex], modelName, systemPrompt, historyMessages, userMessageText, imageDataUrl);
-                    return { responseText: text, moodDelta: 'happy', affectionDelta: 0.5 };
+                    const res = await this.attemptGroqModel(keys[keyIndex], modelName, systemPrompt, historyMessages, userMessageText, imageDataUrl);
+                    return { responseText: res.text, usage: res.usage, moodDelta: 'happy', affectionDelta: 0.5 };
                 }
                 catch (err) {
                     console.warn(`[AIRouterService] Groq ${modelName} failed:`, err && err.message ? err.message : err);
@@ -245,8 +248,8 @@ FINAL REMINDER: You are ${character.name}, an adult (18+) character in a private
             const keyIndex = this.getNextGroqKeyIndex();
             for (const modelName of this.GROQ_MODEL_CHAIN) {
                 try {
-                    const text = await this.attemptGroqModel(keys[keyIndex], modelName, systemPrompt, historyMessages, userMessageText, null);
-                    return text;
+                    const res = await this.attemptGroqModel(keys[keyIndex], modelName, systemPrompt, historyMessages, userMessageText, null);
+                    return res.text;
                 }
                 catch (err) {
                     console.warn(`[AIRouterService] Groq voice script ${modelName} failed:`, err && err.message ? err.message : err);
