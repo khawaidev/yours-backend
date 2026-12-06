@@ -96,6 +96,19 @@ const getDeAPiKeyPool = () => {
     return keys;
 };
 exports.getDeAPiKeyPool = getDeAPiKeyPool;
+// Collect Kie.ai key pool (KIE_API_KEY + numbered variants).
+const getKieKeyPool = () => {
+    const keys = [];
+    if (process.env.KIE_API_KEY)
+        keys.push(process.env.KIE_API_KEY);
+    for (let i = 1; i <= 50; i++) {
+        const key = process.env[`KIE_API_KEY${i}`];
+        if (key)
+            keys.push(key);
+    }
+    return keys;
+};
+exports.getKieKeyPool = getKieKeyPool;
 // Collect Groq API key pool (GROQ_API_KEY + numbered variants). The numbered
 // loop also picks up the legacy GROQ_APO_KEY3 spelling that exists in some
 // .env files, so a single typo never silently drops a key.

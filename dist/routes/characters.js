@@ -5,6 +5,8 @@ const fs_1 = require("fs");
 const path_1 = require("path");
 const config_1 = require("../config");
 const deapiImageService_1 = require("../services/deapiImageService");
+const kieImageService_1 = require("../services/kieImageService");
+const nsfwDetector_1 = require("../services/nsfwDetector");
 const r2Service_1 = require("../services/r2Service");
 const conversationStorageService_1 = require("../services/conversationStorageService");
 const aiRouterService_1 = require("../services/aiRouterService");
@@ -509,7 +511,7 @@ router.delete('/:id/favorite', auth_1.requireAuth, async (req, res) => {
 router.post('/:id/generate-image', auth_1.requireAuth, rateLimitService_1.messagingRateLimiter, async (req, res) => {
     try {
         const characterId = req.params.id;
-        const { prompt, userId, conversationId } = req.body;
+        const { prompt, userId, conversationId, nsfw, previousNsfw } = req.body;
         if (!prompt || !prompt.trim()) {
             return res.status(400).json({ success: false, error: 'prompt required' });
         }
@@ -567,12 +569,18 @@ router.post('/:id/generate-image', auth_1.requireAuth, rateLimitService_1.messag
         catch {
             return res.status(502).json({ success: false, error: 'Failed to download character image' });
         }
-        const result = await deapiImageService_1.DeApiImageService.generatePortrait(imageBuffer, prompt, mimeType);
+        const promptText = String(prompt);
+        const explicitNsfw = nsfw === true || (0, nsfwDetector_1.isNsfwPrompt)(promptText);
+        const wantsNsfw = explicitNsfw || (previousNsfw === true && !(0, nsfwDetector_1.isClothingPrompt)(promptText));
+        const provider = wantsNsfw ? 'kie' : 'deapi';
+        const result = wantsNsfw
+            ? await kieImageService_1.KieImageService.generatePortrait(imageBuffer, promptText, mimeType)
+            : await deapiImageService_1.DeApiImageService.generatePortrait(imageBuffer, promptText, mimeType);
         if (!result.success || !result.imageBase64) {
             return res.status(502).json({ success: false, error: result.error || 'Image generation failed' });
         }
-        // If DeAPI returned an http URL, fetch it into a data URL so the client can
-        // render it without an extra round trip.
+        // If the provider returned an http URL, fetch it into a data URL so the
+        // client can render it without an extra round trip.
         let finalBase64 = result.imageBase64;
         let finalMimeType = result.mimeType || 'image/png';
         if (result.imageBase64.startsWith('http')) {
@@ -672,6 +680,8 @@ router.post('/:id/generate-image', auth_1.requireAuth, rateLimitService_1.messag
             imageDataUrl,
             imageUrl: mediaUrl,
             mimeType: finalMimeType,
+            provider,
+            nsfw: wantsNsfw,
         });
     }
     catch (err) {

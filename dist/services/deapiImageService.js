@@ -117,7 +117,7 @@ Photorealistic result with natural lighting and realistic skin texture. Output m
         form.append('model', 'QwenImageEdit_Plus_NF4');
         form.append('image', new Blob([new Uint8Array(referenceImage)], { type: mimeType }), `portrait.${mimeType.split('/')[1] || 'jpg'}`);
         form.append('prompt', prompt);
-        form.append('steps', '25');
+        form.append('steps', '20');
         form.append('guidance', '7.5');
         form.append('seed', '-1');
         const response = await fetch(DEAPI_ENDPOINT, {

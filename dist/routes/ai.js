@@ -7,6 +7,8 @@ const rateLimitService_1 = require("../services/rateLimitService");
 const aiRouterService_1 = require("../services/aiRouterService");
 const intentService_1 = require("../services/intentService");
 const deapiImageService_1 = require("../services/deapiImageService");
+const kieImageService_1 = require("../services/kieImageService");
+const nsfwDetector_1 = require("../services/nsfwDetector");
 const speechService_1 = require("../services/speechService");
 const relationshipService_1 = require("../services/relationshipService");
 const qdrantService_1 = require("../services/qdrantService");
@@ -117,6 +119,16 @@ router.post('/respond', auth_1.requireAuth, rateLimitService_1.messagingRateLimi
             });
         }
 
+        // Deterministically mark image intents as NSFW so the generation
+        // endpoint can pick Kie Seedream instead of deAPI Qwen Edit. Uses the
+        // original user text as well as the classifier's concrete prompt.
+        if (Array.isArray(intentResult.intents)) {
+            const userIsNsfw = (0, nsfwDetector_1.isNsfwPrompt)(userText);
+            intentResult.intents = intentResult.intents.map((it) => Object.assign({}, it, {
+                nsfw: userIsNsfw || (0, nsfwDetector_1.isNsfwPrompt)(it.prompt),
+            }));
+        }
+
         const systemPrompt = aiRouterService_1.AIRouterService.buildSystemPrompt(
             character,
             relationship,
@@ -202,7 +214,7 @@ router.post('/respond', auth_1.requireAuth, rateLimitService_1.messagingRateLimi
  */
 router.post('/generate-image', auth_1.requireAuth, rateLimitService_1.messagingRateLimiter, async (req, res) => {
     try {
-        const { userId, characterId, prompt, referenceImage, usesPreviousMedia } = req.body || {};
+        const { userId, characterId, prompt, referenceImage, usesPreviousMedia, nsfw, previousNsfw } = req.body || {};
         if (!userId) return res.status(400).json({ success: false, error: 'userId required' });
         if (!(0, auth_1.requireOwnership)(req, res, userId)) return;
         if (!prompt || !String(prompt).trim()) return res.status(400).json({ success: false, error: 'prompt required' });
@@ -228,7 +240,15 @@ router.post('/generate-image', auth_1.requireAuth, rateLimitService_1.messagingR
             }
         }
 
-        const result = await deapiImageService_1.DeApiImageService.generatePortrait(imageBuffer, String(prompt), mimeType);
+        // Route by content: safe/clothed/lingerie requests use deAPI Qwen
+        // Image Edit; nude/explicit requests use Kie Seedream 5 Flash.
+        const promptText = String(prompt);
+        const explicitNsfw = nsfw === true || (0, nsfwDetector_1.isNsfwPrompt)(promptText);
+        const wantsNsfw = explicitNsfw || (previousNsfw === true && !(0, nsfwDetector_1.isClothingPrompt)(promptText));
+        const provider = wantsNsfw ? 'kie' : 'deapi';
+        const result = wantsNsfw
+            ? await kieImageService_1.KieImageService.generatePortrait(imageBuffer, promptText, mimeType)
+            : await deapiImageService_1.DeApiImageService.generatePortrait(imageBuffer, promptText, mimeType);
         if (!result.success || !result.imageBase64) {
             return res.status(502).json({ success: false, error: result.error || 'Image generation failed' });
         }
@@ -246,6 +266,8 @@ router.post('/generate-image', auth_1.requireAuth, rateLimitService_1.messagingR
             success: true,
             dataUrl: `data:${finalMimeType};base64,${finalBase64}`,
             mimeType: finalMimeType,
+            provider,
+            nsfw: wantsNsfw,
         });
     }
     catch (err) {
