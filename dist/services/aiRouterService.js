@@ -114,13 +114,77 @@ class AIRouterService {
         const message = json && json.choices && json.choices[0] && json.choices[0].message;
         let content = message ? message.content : '';
         if (Array.isArray(content)) {
-            content = content.map((part) => (part && part.text) || '').join('');
+            content = content
+                .filter((part) => part && part.type !== 'reasoning' && part.type !== 'thinking')
+                .map((part) => (part && part.text) || '')
+                .join('');
         }
-        const replyText = String(content || '').trim();
+        const replyText = this.stripLeakedReasoning(content);
         return {
             text: replyText || "I'm right here with you.",
             usage: json && json.usage ? json.usage : null,
         };
+    }
+
+    /**
+     * Strip leaked chain-of-thought / reasoning traces that reasoning models
+     * occasionally emit into `message.content` even with `include_reasoning: false`.
+     */
+    static stripLeakedReasoning(raw) {
+        let text = String(raw || '').trim();
+        if (!text) return '';
+
+        // 1. Remove explicit <think> / <thought> / <reasoning> blocks.
+        text = text
+            .replace(/<(think|thought|reasoning)>[\s\S]*?<\/\1>/gi, '')
+            .replace(/^<(think|thought|reasoning)>[\s\S]*$/gi, '')
+            .trim();
+
+        // 2. Detect if the response contains leaked meta-reasoning / draft analysis.
+        const looksLikeLeak =
+            /(?:^|\s)(?:Draft\s*\d+|My Identity:|Context:|Avoid:|Embrace:|Reasoning:|Thinking:|Analysis:)/i.test(text) ||
+            /(?:Gender|Age|Personality|Relationship|Mood)\s*:[^.?\n]{1,60}\?\s*(?:Yes|No)\./i.test(text) ||
+            /(?:^|\n)User:\s*["“]/i.test(text);
+
+        if (!looksLikeLeak) {
+            return text;
+        }
+
+        // 2a. If there is an explicit final-response marker, take everything after the last one.
+        const finalMarker = /(?:Final\s*(?:Response|Reply|Answer|Output)|Response|Reply|Output)\s*:\s*/gi;
+        let lastFinalEnd = -1;
+        let m;
+        while ((m = finalMarker.exec(text)) !== null) {
+            lastFinalEnd = m.index + m[0].length;
+        }
+        if (lastFinalEnd !== -1 && lastFinalEnd < text.length) {
+            const candidate = text.slice(lastFinalEnd).trim();
+            if (candidate) return candidate;
+        }
+
+        // 2b. If there is a checklist like "Gender: Women? Yes. ... Mood: Happy? Yes."
+        //     take everything after the last checklist item.
+        const checklistRe = /(?:Gender|Age|Personality|Chat\s*style|Relationship|Mood|Tone|Constraint|Identity|Character|Setting|Length|Format)\s*:[^.!?\n]{0,80}\?\s*(?:Yes|No|Check|Done|OK)\.?/gi;
+        let lastChecklistEnd = -1;
+        while ((m = checklistRe.exec(text)) !== null) {
+            lastChecklistEnd = m.index + m[0].length;
+        }
+        if (lastChecklistEnd !== -1 && lastChecklistEnd < text.length) {
+            const candidate = text.slice(lastChecklistEnd).trim();
+            if (candidate) return candidate;
+        }
+
+        // 2c. Fall back to stripping leading meta-analysis lines/paragraphs.
+        const lines = text.split(/\n+/).map((l) => l.trim()).filter(Boolean);
+        const metaLineRe = /^(?:User:|Context:|My Identity:|Identity:|Personality:|Chat style:|Mood:|Relationship:|Avoid:|Embrace:|Draft\s*\d+|Reasoning:|Thinking:|Analysis:|Note:|Gender:|Age:)/i;
+        let startIdx = 0;
+        for (let i = 0; i < lines.length - 1; i++) {
+            if (metaLineRe.test(lines[i])) {
+                startIdx = i + 1;
+            }
+        }
+        const remaining = lines.slice(startIdx).join('\n').trim();
+        return remaining || text;
     }
 
     /**
