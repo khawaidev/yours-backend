@@ -178,7 +178,9 @@ router.post('/respond', auth_1.requireAuth, rateLimitService_1.messagingRateLimi
             addUsage(result);
         }
 
+        let isPremiumForMedia = true;
         if (hasMedia) {
+            isPremiumForMedia = await tokenBillingService_1.TokenBillingService.isPremiumUser(userId);
             const firstType = (intentResult.intents && intentResult.intents[0] && intentResult.intents[0].type) || intentResult.intent;
             const mediaLabel = firstType === 'IMAGE' ? 'a photo' : firstType === 'VIDEO' ? 'a video' : 'a voice message';
             const ackPromise = mediaIntent
@@ -190,12 +192,14 @@ router.post('/respond', auth_1.requireAuth, rateLimitService_1.messagingRateLimi
                 ).then((r) => { addUsage(r); return (r && r.responseText) || null; }).catch(() => null)
                 : Promise.resolve(null);
 
-            const followUpPromise = aiRouterService_1.AIRouterService.generateChatResponse(
-                systemPrompt + `\n\nSPECIAL INSTRUCTION: You just finished sending the user ${mediaLabel} they asked for. Reply with ONE short, natural in-character follow-up line (max 18 words) reacting right after sending it (e.g. playful, flirty, asking what they think). Do not say you are about to send it; speak as if it was just delivered.`,
-                historyMessages,
-                userText,
-                null,
-            ).then((r) => { addUsage(r); return (r && r.responseText) || null; }).catch(() => null);
+            const followUpPromise = (mediaIntent && !isPremiumForMedia)
+                ? Promise.resolve(null)
+                : aiRouterService_1.AIRouterService.generateChatResponse(
+                    systemPrompt + `\n\nSPECIAL INSTRUCTION: You just finished sending the user ${mediaLabel} they asked for. Reply with ONE short, natural in-character follow-up line (max 18 words) reacting right after sending it (e.g. playful, flirty, asking what they think). Do not say you are about to send it; speak as if it was just delivered.`,
+                    historyMessages,
+                    userText,
+                    null,
+                ).then((r) => { addUsage(r); return (r && r.responseText) || null; }).catch(() => null);
 
             [acknowledgement, followUp] = await Promise.all([ackPromise, followUpPromise]);
         }
@@ -206,7 +210,8 @@ router.post('/respond', auth_1.requireAuth, rateLimitService_1.messagingRateLimi
 
         let billing = { charged: 0, wallet: null };
         const textCost = tokenBillingService_1.TokenBillingService.calculateTextCost(totalModelTokens);
-        if (textCost > 0) {
+        const skipChargeForFreeMedia = mediaIntent && !isPremiumForMedia;
+        if (textCost > 0 && !skipChargeForFreeMedia) {
             billing = await tokenBillingService_1.TokenBillingService.chargeAfterSuccess(
                 userId,
                 'text_generation',
