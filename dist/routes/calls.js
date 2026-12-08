@@ -40,6 +40,14 @@ router.post('/', auth_1.requireAuth, async (req, res) => {
         }
         if (!(0, auth_1.requireOwnership)(req, res, userId))
             return;
+        const isPremium = await tokenBillingService_1.TokenBillingService.isPremiumUser(userId);
+        if (!isPremium) {
+            return res.status(403).json({
+                success: false,
+                code: 'PREMIUM_REQUIRED',
+                error: 'Premium subscription required for voice calls.',
+            });
+        }
         const balanceCheck = await tokenBillingService_1.TokenBillingService.checkBalance(userId, 1);
         if (!balanceCheck.ok) {
             return res.status(402).json({

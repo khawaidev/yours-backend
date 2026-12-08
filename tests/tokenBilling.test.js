@@ -68,3 +68,18 @@ test('estimateAudioDurationSeconds parses WAV header accurately', () => {
 
     assert.equal(TokenBillingService.estimateAudioDurationSeconds(buf, 'audio/wav'), 2.5);
 });
+
+test('isPremiumSubscription validates plan_type, status, and period end', () => {
+    const future = new Date(Date.now() + 86400000).toISOString();
+    const past = new Date(Date.now() - 86400000).toISOString();
+
+    assert.equal(TokenBillingService.isPremiumSubscription(null), false);
+    assert.equal(TokenBillingService.isPremiumSubscription({ plan_type: 'free', status: 'active' }), false);
+    assert.equal(TokenBillingService.isPremiumSubscription({ plan_type: 'premium_monthly', status: 'cancelled', current_period_end: future }), false);
+    assert.equal(TokenBillingService.isPremiumSubscription({ plan_type: 'premium_annual', status: 'expired', current_period_end: future }), false);
+    assert.equal(TokenBillingService.isPremiumSubscription({ plan_type: 'premium_monthly', status: 'active', current_period_end: past }), false);
+    assert.equal(TokenBillingService.isPremiumSubscription({ plan_type: 'premium_monthly', status: 'active', current_period_end: future }), true);
+    assert.equal(TokenBillingService.isPremiumSubscription({ plan_type: 'premium_annual', status: 'active', current_period_end: future }), true);
+    assert.equal(TokenBillingService.isPremiumSubscription({ plan_type: 'plus', status: 'active' }), true);
+});
+

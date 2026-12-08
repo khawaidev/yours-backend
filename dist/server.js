@@ -98,6 +98,11 @@ wss.on('connection', async (socket, req) => {
     }
     try {
         const { TokenBillingService } = require("./services/tokenBillingService");
+        const isPremium = await TokenBillingService.isPremiumUser(userId);
+        if (!isPremium) {
+            socket.close(1008, 'premium_required');
+            return;
+        }
         const balanceCheck = await TokenBillingService.checkBalance(userId, 1);
         if (!balanceCheck.ok) {
             socket.close(1008, 'insufficient_tokens');

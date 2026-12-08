@@ -253,6 +253,15 @@ router.post('/generate-image', auth_1.requireAuth, rateLimitService_1.messagingR
         if (!(0, auth_1.requireOwnership)(req, res, userId)) return;
         if (!prompt || !String(prompt).trim()) return res.status(400).json({ success: false, error: 'prompt required' });
 
+        const isPremium = await tokenBillingService_1.TokenBillingService.isPremiumUser(userId);
+        if (!isPremium) {
+            return res.status(403).json({
+                success: false,
+                code: 'PREMIUM_REQUIRED',
+                error: 'Premium subscription required to generate images.',
+            });
+        }
+
         const imageCost = tokenBillingService_1.TokenBillingService.calculateImageCost();
         const balanceCheck = await tokenBillingService_1.TokenBillingService.checkBalance(userId, imageCost);
         if (!balanceCheck.ok) {
@@ -341,6 +350,15 @@ router.post('/generate-video', auth_1.requireAuth, rateLimitService_1.messagingR
         if (!(0, auth_1.requireOwnership)(req, res, userId)) return;
         if (!prompt || !String(prompt).trim()) return res.status(400).json({ success: false, error: 'prompt required' });
 
+        const isPremium = await tokenBillingService_1.TokenBillingService.isPremiumUser(userId);
+        if (!isPremium) {
+            return res.status(403).json({
+                success: false,
+                code: 'PREMIUM_REQUIRED',
+                error: 'Premium subscription required to generate videos.',
+            });
+        }
+
         const videoCost = tokenBillingService_1.TokenBillingService.calculateVideoCost();
         const balanceCheck = await tokenBillingService_1.TokenBillingService.checkBalance(userId, videoCost);
         if (!balanceCheck.ok) {
@@ -425,6 +443,15 @@ router.post('/generate-voice', auth_1.requireAuth, rateLimitService_1.messagingR
         if (!(0, auth_1.requireOwnership)(req, res, userId)) return;
         if (!prompt || !String(prompt).trim()) return res.status(400).json({ success: false, error: 'prompt required' });
         if (!speechService_1.SpeechService.isConfigured()) return res.status(502).json({ success: false, error: 'Speech synthesis is not configured' });
+
+        const isPremium = await tokenBillingService_1.TokenBillingService.isPremiumUser(userId);
+        if (!isPremium) {
+            return res.status(403).json({
+                success: false,
+                code: 'PREMIUM_REQUIRED',
+                error: 'Premium subscription required to generate voice messages.',
+            });
+        }
 
         const balanceCheck = await tokenBillingService_1.TokenBillingService.checkBalance(userId, 1);
         if (!balanceCheck.ok) {

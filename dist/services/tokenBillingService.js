@@ -2,6 +2,7 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.TokenBillingService = exports.TOKEN_RATES = void 0;
 const walletService_1 = require("./walletService");
+const config_1 = require("../config");
 
 const TOKEN_RATES = {
     IMAGE_GENERATION: 40,
@@ -116,6 +117,29 @@ class TokenBillingService {
             return estimateMp3DurationSeconds(buffer);
         }
         return round2(buffer.length / 16000);
+    }
+
+    static isPremiumSubscription(sub) {
+        if (!sub || !sub.plan_type) return false;
+        const plan = String(sub.plan_type).toLowerCase();
+        const isPaid = plan === 'plus' || plan === 'premium' || plan.startsWith('premium_');
+        if (!isPaid) return false;
+        if (sub.status === 'cancelled' || sub.status === 'expired') return false;
+        if (sub.current_period_end && new Date(sub.current_period_end).getTime() <= Date.now()) {
+            return false;
+        }
+        return true;
+    }
+
+    static async isPremiumUser(userId) {
+        const { data: sub } = await config_1.supabaseAdmin
+            .from('subscriptions')
+            .select('plan_type, status, current_period_end')
+            .eq('user_id', userId)
+            .order('created_at', { ascending: false })
+            .limit(1)
+            .maybeSingle();
+        return this.isPremiumSubscription(sub);
     }
 
     /**
