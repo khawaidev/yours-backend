@@ -47,6 +47,27 @@ test('feature token rates match specification', () => {
     assert.equal(TokenBillingService.calculateVoiceMessageCost(0), 0);
 });
 
+test('voice call settlement rolls partial minutes forward', () => {
+    const cases = [
+        // pending, session, charge, next pending
+        [0, 0, 0, 0],
+        [0, 45, 0, 45],
+        [45, 30, 60, 15],
+        [15, 130, 120, 25],
+        [0, 60, 60, 0],
+        [59, 1, 60, 0],
+        [60, 60, 120, 0],
+        [0, 61, 60, 1],
+    ];
+    for (const [pending, session, charge, next] of cases) {
+        const result = TokenBillingService.computeVoiceCallSettlement(pending, session);
+        assert.equal(result.charge, charge, `${pending}s + ${session}s should charge ${charge}`);
+        assert.equal(result.pendingSeconds, next, `${pending}s + ${session}s should carry ${next}`);
+        assert.equal(result.totalSeconds, pending + session);
+        assert.equal(result.minutes, charge / TOKEN_RATES.VOICE_CALL_PER_MIN);
+    }
+});
+
 test('estimateAudioDurationSeconds parses WAV header accurately', () => {
     // 24000 Hz, 1 channel, 16-bit => byteRate = 48000 bytes/sec
     // 2.5 seconds => dataSize = 120000 bytes

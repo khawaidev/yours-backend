@@ -77,9 +77,56 @@ router.post('/', auth_1.requireAuth, async (req, res) => {
     }
 });
 /**
+ * POST /api/v1/calls/:id/start
+ * Record when the live voice session actually became ready. Billing measures
+ * the call from this server-side timestamp, not from the initial POST /calls.
+ */
+router.post('/:id/start', auth_1.requireAuth, async (req, res) => {
+    try {
+        const callId = req.params.id;
+        const { userId, startedAt } = req.body || {};
+        if (!userId || !(0, auth_1.requireOwnership)(req, res, userId))
+            return;
+        const connectedAt = new Date().toISOString();
+        const { data: updated, error } = await config_1.supabaseAdmin
+            .from('calls')
+            .update({ connected_at: connectedAt })
+            .eq('id', callId)
+            .eq('user_id', userId)
+            .is('ended_at', null)
+            .is('connected_at', null)
+            .select();
+        if (error)
+            throw new Error(error.message);
+        if (updated && updated.length > 0) {
+            return res.json({ success: true, connectedAt: updated[0].connected_at });
+        }
+        const { data: existing } = await config_1.supabaseAdmin
+            .from('calls')
+            .select('id, connected_at, ended_at')
+            .eq('id', callId)
+            .eq('user_id', userId)
+            .maybeSingle();
+        if (!existing) {
+            return res.status(404).json({ success: false, error: 'Call not found' });
+        }
+        // Idempotent: already started or already ended — never move the start.
+        return res.json({
+            success: true,
+            alreadyStarted: true,
+            connectedAt: existing.connected_at,
+            endedAt: existing.ended_at,
+            clientStartedAt: startedAt || null,
+        });
+    }
+    catch (err) {
+        return res.status(500).json({ success: false, error: err.message });
+    }
+});
+/**
  * POST /api/v1/calls/:id/end
- * Finish a call: record metrics and drop a "Call ended (time)" character
- * message into the conversation so it shows as a bubble in messaging.
+ * Finish a call: record metrics, settle Love Tokens using the actual live
+ * duration, and carry any unbilled seconds into the next call.
  */
 router.post('/:id/end', auth_1.requireAuth, async (req, res) => {
     try {
@@ -88,7 +135,6 @@ router.post('/:id/end', auth_1.requireAuth, async (req, res) => {
         if (!userId || !(0, auth_1.requireOwnership)(req, res, userId))
             return;
         const metricsObj = metrics || {};
-        const durationSeconds = Math.max(0, Math.floor(Number(metricsObj.durationSeconds) || 0));
         const turns = Math.max(0, Math.floor(Number(metricsObj.turns) || 0));
         const interruptions = Math.max(0, Math.floor(Number(metricsObj.interruptions) || 0));
         const avgLatency = Math.max(0, Math.floor(Number(metricsObj.avgResponseLatencyMs) || 0));
@@ -103,9 +149,18 @@ router.post('/:id/end', auth_1.requireAuth, async (req, res) => {
         if (!existing) {
             return res.status(404).json({ success: false, error: 'Call not found' });
         }
-        const characterId = existing.character_id;
-        const conversationId = existing.conversation_id;
-        await config_1.supabaseAdmin
+        // Real duration: prefer the server-stamped live start, fall back to the
+        // client metric when the start event never arrived.
+        let durationSeconds;
+        if (existing.connected_at) {
+            durationSeconds = Math.max(0, Math.round((Date.now() - new Date(existing.connected_at).getTime()) / 1000));
+        }
+        else {
+            durationSeconds = Math.max(0, Math.round(Number(metricsObj.durationSeconds) || 0));
+        }
+        // Claim the call atomically so a duplicate end (finishCall + pagehide)
+        // can never settle the same session twice.
+        const { data: claimed, error: claimErr } = await config_1.supabaseAdmin
             .from('calls')
             .update({
             ended_at: new Date().toISOString(),
@@ -116,27 +171,54 @@ router.post('/:id/end', auth_1.requireAuth, async (req, res) => {
             user_stt_failures: sttFailures,
             ai_response_failures: aiFailures,
         })
-            .eq('id', callId);
-        let billing = { charged: 0, wallet: null };
-        if (!existing.ended_at && durationSeconds > 0) {
-            const callCost = tokenBillingService_1.TokenBillingService.calculateVoiceCallCost(durationSeconds);
-            billing = await tokenBillingService_1.TokenBillingService.chargeAfterSuccess(
-                userId,
-                'voice_call',
-                callCost,
-                `Voice call (${formatDuration(durationSeconds)})`,
-                callId
-            );
+            .eq('id', callId)
+            .eq('user_id', userId)
+            .is('ended_at', null)
+            .select();
+        if (claimErr)
+            throw new Error(claimErr.message);
+        if (!claimed || claimed.length === 0) {
+            // Already ended (e.g. finishCall + pagehide race). Re-read so the
+            // response reflects the winning request's duration.
+            const { data: settled } = await config_1.supabaseAdmin
+                .from('calls')
+                .select('duration_seconds')
+                .eq('id', callId)
+                .eq('user_id', userId)
+                .maybeSingle();
+            const settledSeconds = Number(settled && settled.duration_seconds) || 0;
+            return res.json({
+                success: true,
+                alreadyEnded: true,
+                durationSeconds: settledSeconds,
+                durationText: formatDuration(settledSeconds),
+                message: null,
+                tokensCharged: 0,
+                wallet: undefined,
+            });
         }
-        let insertedMessage = null;
-        // No server-side "Call ended" bubble: the messaging page renders its
-        // own centered chip from sessionStorage after the call ends.
+        let billing = { charged: 0, wallet: null, pendingSeconds: 0, totalSeconds: durationSeconds };
+        if (durationSeconds > 0) {
+            billing = await tokenBillingService_1.TokenBillingService.settleVoiceCall(userId, durationSeconds, callId);
+        }
+        // Audit fields on the call record (best-effort).
+        try {
+            await config_1.supabaseAdmin
+                .from('calls')
+                .update({
+                billed_seconds: billing.totalSeconds || 0,
+                charged_tokens: billing.charged || 0,
+            })
+                .eq('id', callId);
+        }
+        catch (e) { /* audit update is best-effort */ }
         return res.json({
             success: true,
             durationSeconds,
             durationText: formatDuration(durationSeconds),
-            message: insertedMessage,
-            tokensCharged: billing.charged,
+            message: null,
+            tokensCharged: billing.charged || 0,
+            pendingSeconds: billing.pendingSeconds || 0,
             wallet: billing.wallet ? { credits: billing.wallet.credits } : undefined,
         });
     }
