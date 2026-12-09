@@ -9,6 +9,9 @@ exports.createPaymentOrder = createPaymentOrder;
 exports.verifyPaymentSignature = verifyPaymentSignature;
 exports.confirmPayment = confirmPayment;
 exports.getSubscription = getSubscription;
+exports.isSubscriptionActive = isSubscriptionActive;
+exports.getActiveSubscription = getActiveSubscription;
+exports.cancelSubscription = cancelSubscription;
 const crypto_1 = __importDefault(require("crypto"));
 const razorpay_1 = __importDefault(require("razorpay"));
 const config_1 = require("../config");
@@ -89,6 +92,17 @@ async function createPaymentOrder(userId, itemId, countryCode = 'US', receiptId)
     else {
         throw new Error('Unknown item');
     }
+    // Premium plans cannot be purchased again while an active plan is still
+    // running. The user must wait for it to expire or cancel it first.
+    if (plan) {
+        const active = await getActiveSubscription(userId);
+        if (active) {
+            const end = active.current_period_end
+                ? new Date(active.current_period_end).toLocaleDateString()
+                : 'the end of the current period';
+            throw new Error(`You already have an active Premium plan. It is valid until ${end}.`);
+        }
+    }
     const order = await getRazorpay().orders.create({
         amount: toSmallestUnit(amount),
         currency,
@@ -165,9 +179,17 @@ async function confirmPayment(userId, orderId, paymentId, signature, itemId) {
         return { success: true, wallet: result.wallet };
     }
     if (plan) {
+        // Re-check at confirmation time too: two checkouts could have been
+        // opened before the first one finished, or an order could be replayed.
+        const active = await getActiveSubscription(userId);
+        if (active) {
+            throw new Error('You already have an active Premium plan.');
+        }
         const now = new Date();
-        const periodEnd = new Date(now);
-        periodEnd.setMonth(periodEnd.getMonth() + plan.months);
+        // Monthly Premium runs for exactly 30 days from the moment of purchase.
+        // Annual Premium runs for exactly 365 days.
+        const durationDays = plan.period === 'annual' ? 365 : 30;
+        const periodEnd = new Date(now.getTime() + durationDays * 24 * 60 * 60 * 1000);
         const { data: sub, error: subError } = await config_1.supabaseAdmin
             .from('subscriptions')
             .upsert({
@@ -205,4 +227,47 @@ async function getSubscription(userId) {
         .limit(1)
         .maybeSingle();
     return data || null;
+}
+/**
+ * True when a subscription row represents a currently active paid plan.
+ * A cancelled/expired plan, or one past its period end, is not active.
+ */
+function isSubscriptionActive(sub) {
+    if (!sub || sub.status !== 'active' || sub.cancel_at_period_end)
+        return false;
+    const planType = String(sub.plan_type || '').toLowerCase();
+    const isPaidPlan = planType === 'plus' || planType === 'premium' || planType.startsWith('premium_');
+    if (!isPaidPlan)
+        return false;
+    return !sub.current_period_end || new Date(sub.current_period_end).getTime() > Date.now();
+}
+/** Fetch the user's subscription only when it is currently active. */
+async function getActiveSubscription(userId) {
+    const sub = await getSubscription(userId);
+    return isSubscriptionActive(sub) ? sub : null;
+}
+/**
+ * Cancel the user's Premium plan immediately. Afterwards the account is
+ * treated as free and can subscribe to a new plan right away.
+ */
+async function cancelSubscription(userId) {
+    const active = await getActiveSubscription(userId);
+    if (!active) {
+        throw new Error('No active Premium plan to cancel');
+    }
+    const now = new Date().toISOString();
+    const { data, error } = await config_1.supabaseAdmin
+        .from('subscriptions')
+        .update({
+        status: 'cancelled',
+        cancel_at_period_end: true,
+        updated_at: now,
+    })
+        .eq('id', active.id)
+        .select()
+        .single();
+    if (error) {
+        throw new Error(`Subscription cancellation failed: ${error.message}`);
+    }
+    return data;
 }

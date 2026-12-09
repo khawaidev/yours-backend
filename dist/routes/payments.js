@@ -40,10 +40,34 @@ router.get('/subscription', auth_1.requireAuth, async (req, res) => {
         if (!(0, auth_1.requireOwnership)(req, res, userId))
             return;
         const subscription = await (0, paymentService_1.getSubscription)(userId);
-        return res.json({ success: true, subscription });
+        return res.json({
+            success: true,
+            subscription,
+            active: (0, paymentService_1.isSubscriptionActive)(subscription),
+        });
     }
     catch (err) {
         return res.status(500).json({ success: false, error: err.message });
+    }
+});
+/**
+ * POST /api/v1/payments/subscription/cancel
+ * Cancel the signed-in user's active Premium plan immediately.
+ * Body: { userId }
+ */
+router.post('/subscription/cancel', auth_1.requireAuth, async (req, res) => {
+    try {
+        const { userId } = req.body;
+        if (!userId) {
+            return res.status(400).json({ success: false, error: 'userId required' });
+        }
+        if (!(0, auth_1.requireOwnership)(req, res, userId))
+            return;
+        const subscription = await (0, paymentService_1.cancelSubscription)(userId);
+        return res.json({ success: true, subscription });
+    }
+    catch (err) {
+        return res.status(400).json({ success: false, error: err.message });
     }
 });
 /**

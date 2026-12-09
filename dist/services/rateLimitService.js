@@ -42,11 +42,7 @@ async function isPremiumUser(userId) {
     let isPremium = false;
     try {
         const sub = await (0, paymentService_1.getSubscription)(userId);
-        isPremium =
-            !!sub &&
-                sub.status === 'active' &&
-                !sub.cancel_at_period_end &&
-                (!sub.current_period_end || new Date(sub.current_period_end).getTime() > Date.now());
+        isPremium = (0, paymentService_1.isSubscriptionActive)(sub);
     }
     catch (err) {
         // Fail open to free-tier limits rather than blocking chat during a DB blip.

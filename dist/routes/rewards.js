@@ -55,6 +55,16 @@ router.get('/daily', auth_1.requireAuth, async (req, res) => {
             // Broken streak or never claimed: next claim restarts at day 1.
             streak = 0;
         }
+        // Premium status is resolved server-side so the client knows whether
+        // the next claim is worth 2x. It never trusts a client-supplied flag.
+        let pro = false;
+        try {
+            const sub = await (0, paymentService_1.getSubscription)(userId);
+            pro = (0, paymentService_1.isSubscriptionActive)(sub);
+        }
+        catch (err) {
+            console.warn('[rewards] premium check failed, using standard reward:', err?.message);
+        }
         let cycleDay;
         let claimedCount;
         if (claimedToday) {
@@ -73,6 +83,7 @@ router.get('/daily', auth_1.requireAuth, async (req, res) => {
                 cycleDay,
                 claimedCount,
                 streak,
+                pro: !!pro,
                 rewards: DAY_REWARDS,
             },
         });
@@ -98,11 +109,7 @@ router.post('/daily/claim', auth_1.requireAuth, async (req, res) => {
         let pro = false;
         try {
             const sub = await (0, paymentService_1.getSubscription)(userId);
-            pro =
-                !!sub &&
-                    sub.status === 'active' &&
-                    !sub.cancel_at_period_end &&
-                    (!sub.current_period_end || new Date(sub.current_period_end).getTime() > Date.now());
+            pro = (0, paymentService_1.isSubscriptionActive)(sub);
         }
         catch (err) {
             console.warn('[rewards] premium check failed, using standard reward:', err?.message);
