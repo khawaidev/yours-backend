@@ -112,6 +112,7 @@ CREATE TABLE IF NOT EXISTS public.characters (
     relationship_definition JSONB DEFAULT '{}'::jsonb,
     conversation_definition JSONB DEFAULT '{}'::jsonb,
     voice_id TEXT,
+    first_message TEXT, -- opening chat bubble shown before the user sends anything
     visibility TEXT DEFAULT 'public', -- 'public', 'unlisted', 'private'
     status TEXT DEFAULT 'active',
     created_at TIMESTAMPTZ DEFAULT now(),
