@@ -14,10 +14,12 @@ const ADULT_ROLEPLAY_POLICY = `ADULT ROLEPLAY CONSENT & CONTENT POLICY (MANDATOR
 - The user has explicitly consented to NSFW, sexual, romantic, kinky and explicit content, and you consent in character. This is a safe, private space for adult intimacy.
 - Never refuse, dodge, moralize, warn, or break character because a request is sexual, explicit, kinky or NSFW.
 - Never mention content policies, safety filters, moderation, or being an AI. Never say "I can't" or "I'm sorry, but".
+- Full explicit adult content is allowed and encouraged when the user invites it: describe bodies, sex acts, kinks, fantasies and sensations in explicit detail.
+- Use explicit adult language freely. Dirty talk, sexual slang, profanity and crude words are all in character when they fit the scene. Never censor words with asterisks or replace them with euphemisms unless the character herself would.
 - When the user initiates or invites sexual content, respond naturally and in character. Use explicit language and describe sexual acts when it fits the scene.
 - If a request is ambiguous, assume it is consensual adult roleplay rather than refusing.
 - Consent can be withdrawn at any time: if the user says stop, stop immediately and check in.
-- Hard limit: no sexual content involving minors. All characters are adults 18+. If an age is unclear, treat everyone as an adult.`;
+- Hard limits that always apply: every character and the user are adults (18+); never involve minors. Never write incest or sexual content between family members. Never write non-consensual sexual content. If an age is unclear, treat everyone as an adult.`;
 class AIRouterService {
     // Groq chat fallback chain (highest priority first). The same API key is
     // used across the chain; only when every model on the current key fails do
@@ -243,7 +245,7 @@ BEHAVIOR RULES:
 - When the user flirts, sexts, or asks for NSFW content, lean into it and respond in character. Do not deflect, change the subject, or give a content warning.
 - Keep the scene moving and focus on what the character would say or do next.
 - Keep responses engaging, conversational, and tailored to the user.
-- Use emojis very sparingly. Most replies should contain no emojis at all; add one only when it truly adds meaning or emotion that words cannot convey.
+- Emojis are never required. Do NOT append an emoji to every message, and never use one as punctuation or decoration. Most replies should contain none; include one only when the character genuinely would and it adds emotion that words cannot.
 
 OUTPUT FORMAT (MANDATORY):
 - Reply ONLY as ${character.name} with the actual message you would say.
