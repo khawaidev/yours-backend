@@ -82,8 +82,8 @@ router.post('/profile', auth_1.requireAuth, async (req, res) => {
             declared_age: declaredAge || 18,
             age_verified: (declaredAge || 18) >= 18,
             onboarding_state: 'started',
-            // Random default profile icon (usericon1..usericon5 in /assets/profile-icons).
-            profile_icon: 'usericon' + (1 + Math.floor(Math.random() * 5)),
+            // Default avatar id 1 (usericon1 in /assets/profile-icons).
+            profile_icon: 1,
         })
             .select()
             .single();
@@ -120,11 +120,13 @@ router.patch('/profile', auth_1.requireAuth, async (req, res) => {
             updates.display_name = displayName.trim();
         }
         if (profileIcon !== undefined && profileIcon !== null && profileIcon !== '') {
-            // Only the five shipped icons are allowed.
-            if (!/^usericon[1-5]$/.test(String(profileIcon))) {
-                return res.status(400).json({ success: false, error: 'profileIcon must be usericon1..usericon5' });
+            // Avatars are ids 1..5. Accept the legacy 'usericon1'..'usericon5'
+            // shape too so older clients keep working.
+            const match = String(profileIcon).trim().match(/^(?:usericon)?([1-5])$/);
+            if (!match) {
+                return res.status(400).json({ success: false, error: 'profileIcon must be an id 1..5' });
             }
-            updates.profile_icon = String(profileIcon);
+            updates.profile_icon = Number(match[1]);
         }
         if (declaredAge !== undefined && declaredAge !== null && declaredAge !== '') {
             const age = Number(declaredAge);

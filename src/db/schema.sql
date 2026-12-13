@@ -70,6 +70,7 @@ CREATE TABLE IF NOT EXISTS public.profiles (
     id UUID PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
     display_name TEXT,
     avatar_url TEXT,
+    profile_icon INTEGER NOT NULL DEFAULT 1, -- avatar id 1..5 -> Assets/profile-icons/usericon<id>.png
     declared_age INTEGER,
     age_verified BOOLEAN DEFAULT false,
     gender TEXT,
